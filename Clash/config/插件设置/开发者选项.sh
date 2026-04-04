@@ -43,6 +43,7 @@ else
     LOG_OUT "检测到使用的是 iptables"
 fi
 
+: <<'comment'
 add_rules_for_chain() {
     local ipt_cmd=$1
     local table=$2
@@ -325,6 +326,7 @@ if [ "$china_ip6_route" == "1" ]; then
    fi
 
 fi
+comment
 
 LOG_OUT "restart mosdns"
 /etc/init.d/mosdns restart
