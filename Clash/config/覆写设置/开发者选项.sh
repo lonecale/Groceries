@@ -87,43 +87,6 @@ check_and_remove_specified_rules() {
 
 # 调用函数删除规则文件指定规则
 check_and_remove_specified_rules "/etc/openclash/rule_provider"
-
-# 删除配置文件指定规则
-remove_specified_rule() {
-  local config_path=$1
-  echo "[$LOGTIME] 正在检查并删除指定的规则" | tee -a "$LOG_FILE"
-
-  ruby -ryaml -e '
-    require "yaml"
-    yaml = YAML.load_file(ARGV[0], aliases: true)
-    rules_to_remove = ARGV[1].split(";")
-    rules_found = false
-    rules_to_remove.each do |rule|
-      original_size = yaml["rules"].size
-      yaml["rules"].delete_if { |r| r == rule }
-      if yaml["rules"].size < original_size
-        puts "成功删除规则: #{rule}"
-        rules_found = true
-      else
-        puts "没有找到需要删除的规则: #{rule}"
-      end
-    end
-    File.open(ARGV[0], "w") { |f| f.write(yaml.to_yaml) } if rules_found
-  ' "$config_path" "$rules_to_remove" | while read -r line; do
-    echo "[$LOGTIME] $line" | tee -a "$LOG_FILE"
-  done
-
-  # 使用 $? 来判断 Ruby 脚本执行是否成功
-  if [ $? -ne 0 ]; then
-    echo "[$LOGTIME] 在删除规则时发生错误，请检查日志。" | tee -a "$LOG_FILE"
-  else
-    echo "[$LOGTIME] 所有指定规则的删除操作已完成，没有错误。" | tee -a "$LOG_FILE"
-  fi
-}
-
-# 调用函数删除配置文件指定规则
-remove_specified_rule "$CONFIG_FILE"
-
 # 检查规则文件 为IP-CIDR 规则追加no-resolve
 check_and_append_no_resolve() {
     local rule_dir=$1
@@ -205,78 +168,7 @@ append_no_resolve() {
 # 调用函数为配置文件的IP-CIDR 规则追加 ',no-resolve'
 append_no_resolve "$CONFIG_FILE"
 
-# 为指定 type 的 proxy-groups 项添加自定义参数
-append_proxy_groups_custom_params() {
-  local config_path=$1
-  local type=$2
-  shift 2 # 移除前两个参数
-  echo "[$LOGTIME] 正在为 type '$type' 的代理组添加自定义参数" | tee -a "$LOG_FILE"
-
-  local found=false
-  local error_occurred=0
-
-  if [ $(($# % 2)) -ne 0 ]; then
-    echo "[$LOGTIME] 错误：参数应该成对出现。" | tee -a "$LOG_FILE"
-    return 1 # 提前返回并指示错误
-  fi
-
-  # 使用 Ruby 更新配置文件
-  ruby -ryaml -e '
-    require "yaml"
-    yaml = YAML.load_file(ARGV[0] , aliases: true)
-    found = false
-    output_lines = {}
-    yaml["proxy-groups"].each do |group|
-      if group["type"] == ARGV[1]
-        found = true
-        ARGV[2..-1].each_slice(2) do |key, value|
-          original_value = group[key]
-          group[key] = value =~ /^[0-9]+$/ ? value.to_i : (value =~ /^[0-9]+\.[0-9]+$/ ? value.to_f : (value == "true" || value == "false" ? eval(value) : value))
-          if original_value != group[key]
-            output_lines[group["name"]] ||= []
-            if original_value.nil?
-              output_lines[group["name"]] << "已添加 #{key}: #{group[key]}"
-            else
-              output_lines[group["name"]] << "已更新 #{key}: 从 #{original_value} 修改为 #{group[key]}"
-            end
-          end
-        end
-        
-        # 重新排序，确保特定的键在 'proxies' 前
-        if group.key?("proxies")
-          proxies_value = group.delete("proxies")  # 删除并缓存 'proxies'
-          group["proxies"] = proxies_value  # 重新插入，确保其在末尾
-        end
-      end
-    end
-    puts "没有找到匹配类型的组: #{ARGV[1]}" unless found
-    File.open(ARGV[0], "w") { |f| f.write(yaml.to_yaml) }
-    
-    output_lines.each do |name, lines|
-      puts "#{name} (类型: #{ARGV[1]}) " + lines.join(", ")
-    end
-  ' "$config_path" "$type" "$@" | while read -r line; do
-    echo "[$LOGTIME] $line" | tee -a "$LOG_FILE"
-  done
-
-  if [ $? -ne 0 ]; then
-    echo "[$LOGTIME] 在添加自定义参数时发生错误" | tee -a "$LOG_FILE"
-    error_occurred=1
-  fi
-
-  if [ $error_occurred -eq 0 ]; then
-    echo "[$LOGTIME] 自定义参数的添加已完成" | tee -a "$LOG_FILE"
-  else
-    echo "[$LOGTIME] 在添加自定义参数时至少发生一次错误" | tee -a "$LOG_FILE"
-  fi
-}
-
-# 调用函数为指定 type 的 proxy-groups 项添加自定义参数
-append_proxy_groups_custom_params "$CONFIG_FILE" "url-test" "lazy" "true" "timeout" "2000" "max-failed-times" "3"
-append_proxy_groups_custom_params "$CONFIG_FILE" "load-balance" "lazy" "true" "timeout" "2000" "max-failed-times" "3"
-append_proxy_groups_custom_params "$CONFIG_FILE" "fallback" "lazy" "true" "timeout" "2000" "max-failed-times" "3"
-
-#Simple Demo:
+    #Simple Demo:
     #Key Overwrite Demo
     #1--config path
     #2--key name
@@ -293,12 +185,30 @@ append_proxy_groups_custom_params "$CONFIG_FILE" "fallback" "lazy" "true" "timeo
     #ruby_edit "$CONFIG_FILE" "['dns']['nameserver-policy']" "{'+.msftconnecttest.com'=>'114.114.114.114', '+.msftncsi.com'=>'114.114.114.114', 'geosite:gfw'=>['https://dns.cloudflare.com/dns-query', 'https://dns.google/dns-query#ecs=1.1.1.1/24&ecs-override=true'], 'geosite:cn'=>['114.114.114.114'], 'geosite:geolocation-!cn'=>['https://dns.cloudflare.com/dns-query', 'https://dns.google/dns-query#ecs=1.1.1.1/24&ecs-override=true']}"
     #ruby_edit "$CONFIG_FILE" "['sniffer']" "{'enable'=>true, 'parse-pure-ip'=>true, 'force-domain'=>['+.netflix.com', '+.nflxvideo.net', '+.amazonaws.com', '+.media.dssott.com'], 'skip-domain'=>['+.apple.com', 'Mijia Cloud', 'dlg.io.mi.com', '+.oray.com', '+.sunlogin.net'], 'sniff'=>{'TLS'=>nil, 'HTTP'=>{'ports'=>[80, '8080-8880'], 'override-destination'=>true}}}"
 
+    #Map Edit Demo
+    #1--config path
+    #2--map name
+    #3--key name
+    #4--sub key name
+    #5--value
+    #ruby_map_edit "$CONFIG_FILE" "['proxy-providers']" "HK" "['url']" "http://test.com"
+
     #Hash Merge Demo
     #1--config path
     #2--key name
     #3--hash
     #ruby_merge_hash "$CONFIG_FILE" "['proxy-providers']" "'TW'=>{'type'=>'http', 'path'=>'./proxy_provider/TW.yaml', 'url'=>'https://gist.githubusercontent.com/raw/tw_clash', 'interval'=>3600, 'health-check'=>{'enable'=>true, 'url'=>'http://cp.cloudflare.com/generate_204', 'interval'=>300}}"
     #ruby_merge_hash "$CONFIG_FILE" "['rule-providers']" "'Reject'=>{'type'=>'http', 'behavior'=>'classical', 'url'=>'https://testingcf.jsdelivr.net/gh/dler-io/Rules@main/Clash/Provider/Reject.yaml', 'path'=>'./rule_provider/Reject', 'interval'=>86400}"
+
+    #Array Edit Demo
+    #1--config path
+    #2--key name
+    #3--match key name
+    #4--match key value
+    #5--target key name
+    #6--target key value
+    #ruby_arr_edit "$CONFIG_FILE" "['proxy-groups']" "['name']" "Proxy" "['type']" "Smart"
+    #ruby_arr_edit "$CONFIG_FILE" "['dns']['nameserver']" "" "114.114.114.114" "" "119.29.29.29"
 
     #Array Insert Value Demo:
     #1--config path
